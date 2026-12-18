@@ -392,6 +392,10 @@ def t_scale():
     agg, agg_b, agg_z = g("aggregate", "commit")
     floor = lambda b, z: 21000 + 10 * (z + 4 * (b - z))
     pub7623 = max(pub, floor(pub_b, pub_z))
+    agg = max(agg, floor(agg_b, agg_z))                 # one pricing schedule (EIP-7623) for every mode
+    zk = max(r["valid_check_tx_gas"] for r in json.loads((ROOT / "paper2" / "zk" / "verifier_gas_real.json").read_text()))
+    M("GasAggregateSevenSixTwoThree", num(agg))
+    M("GasProofTx", num(zk))
     M("GasPublishSevenSixTwoThree", num(pub7623))
     M("GasPublishFloorPerByte", "40")
     rows = []
@@ -399,19 +403,23 @@ def t_scale():
         m = r.m_needed
         k = m / 192
         sc_ = lambda g: 21000 + (g - 21000) * k     # the transaction base cost does not grow with m
-        per_bank = {"publish": books + sketch + sc_(pub7623), "commit": books + sketch,
-                    "accumulate": books + sketch + sc_(acc_later)}
-        per_epoch = {md: r.members * v + (sc_(agg) if md == "commit" else 0) for md, v in per_bank.items()}
+        # every bank also verifies its binding proof on chain (sec:zk), in its own transaction
+        per_bank = {"publish": books + sketch + zk + sc_(pub7623), "commit": books + sketch + zk,
+                    "accumulate": books + sketch + zk + sc_(acc_later), "audit": books + sketch}
+        per_epoch = {md: r.members * v + (sc_(agg) if md in ("commit", "audit") else 0) for md, v in per_bank.items()}
         cd = {"publish": r.members * m * CELL, "commit": m * CELL, "accumulate": r.members * m * CELL}
         fee_year = lambda md: per_epoch[md] * 8760 * gwei * 1e-9 * usd
         rows.append(f"{num(r.members)} & {r.entries_bank_epoch:.0f} & {r.residual_p99:.0f} & {num(m)} & "
-                    f"{kb(m * CELL)} & {per_epoch['publish'] / 1e6:.1f} & {per_epoch['commit'] / 1e6:.2f} & "
+                    f"{kb(m * CELL)} & {per_epoch['publish'] / 1e6:.1f} & {per_epoch['commit'] / 1e6:.1f} & "
+                    f"{per_epoch['audit'] / 1e6:.1f} & "
                     f"{cd['publish'] * 8760 / 2**30:.1f} & \\${fee_year('publish') / 1e6:.2f}M & "
                     f"\\${fee_year('commit') / 1e6:.2f}M \\\\")
         if r.members == 1000:
             M("ScaleThousandM", num(m))
             M("ScaleThousandPubGasM", f"{per_epoch['publish'] / 1e6:.0f}")
             M("ScaleThousandComGasM", f"{per_epoch['commit'] / 1e6:.1f}")
+            M("ScaleThousandAuditGasM", f"{per_epoch['audit'] / 1e6:.1f}")
+            M("ScaleThousandComBlocks", f"{per_epoch['commit'] / 30e6:.0f}")
             M("ScaleThousandPubBlocks", f"{per_epoch['publish'] / 30e6:.0f}")
             M("ScaleThousandGrowth", f"{cd['publish'] * 8760 / 2**30:.0f}")
             M("ScaleThousandFeePub", f"{fee_year('publish') / 1e6:.1f}")
@@ -428,10 +436,10 @@ def t_scale():
         r"$m$. Growth: publish-mode calldata per year. Fees per year at mainnet-equivalent prices (" + MACROS["ChainGwei"]
         + r"\,gwei, \$" + MACROS["ChainEthUsd"] + r" per ether); on a fee-free permissioned ledger the cost is block "
         r"space only.}\label{tab:scale}",
-        r"\begin{tabular}{rrrrrrrrrr}\toprule",
-        r" & & & & Sketch & \multicolumn{2}{c}{Gas/epoch ($10^6$)} & Growth & \multicolumn{2}{c}{Fee per year} \\"
-        r"\cmidrule(lr){6-7}\cmidrule(lr){9-10}",
-        r"$N$ & Entries & $|D^e|$ & $m$ & (KB) & Publish & Commit & (GB/yr) & Publish & Commit \\\midrule",
+        r"\begin{tabular}{rrrrrrrrrrr}\toprule",
+        r" & & & & Sketch & \multicolumn{3}{c}{Gas/epoch ($10^6$)} & Growth & \multicolumn{2}{c}{Fee per year} \\"
+        r"\cmidrule(lr){6-8}\cmidrule(lr){10-11}",
+        r"$N$ & Entries & $|D^e|$ & $m$ & (KB) & Publish & Commit & Audits & (GB/yr) & Publish & Commit \\\midrule",
         *rows, r"\bottomrule\end{tabular}\end{table}"]))
 
 

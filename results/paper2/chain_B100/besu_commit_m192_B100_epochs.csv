@@ -1,0 +1,11 @@
+backend,mode,m,banks,epoch,rows,residual,found,spurious,complete,dropout,seed_matches,books_done,sketches_done,reveals,read_decode_s
+besu,commit,192,100,0,22374,7,7,0,True,False,True,112,177,0,0.023392200469970703
+besu,commit,192,100,28,8080,7,7,0,True,False,True,117,181,0,0.019165515899658203
+besu,commit,192,100,32,7694,7,7,0,True,False,True,122,184,0,0.020907163619995117
+besu,commit,192,100,38,8188,7,7,0,True,False,True,126,189,0,0.02246260643005371
+besu,commit,192,100,39,8038,7,7,0,True,False,True,130,192,0,0.02531909942626953
+besu,commit,192,100,40,7978,7,7,0,True,False,True,134,195,0,0.025379419326782227
+besu,commit,192,100,46,7844,7,7,0,True,False,True,138,199,0,0.022164583206176758
+besu,commit,192,100,96,7070,7,7,0,True,False,True,142,202,0,0.02172541618347168
+besu,commit,192,100,200,7332,7,7,0,True,False,True,146,206,0,0.022771120071411133
+besu,commit,192,100,210,7096,42,42,0,True,True,True,149,208,0,0.030827999114990234

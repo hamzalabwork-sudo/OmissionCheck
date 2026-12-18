@@ -1,0 +1,7 @@
+scenario,description,records,laundering_records,onus_share,bank_epochs,sketch_flagged,decoded_at_m,decoded_final,max_attempts,m_max,items,items_localised,laundering_localised,totals_flagged,wall_s
+exclude_format,bank 70: Cheque excluded,213698,301,0.0,240,1.0,0.0,1.0,5,6144,213698,1.0,1.0,1.0,243.72314023971558
+exclude_onus,bank 148350: on-us excluded,514,32,1.0,44,1.0,0.9772727272727273,1.0,1,384,514,1.0,1.0,1.0,0.5203297138214111
+etl_loss_0.0001,all banks: random loss p=0.0001,1043,1,0.12751677852348994,1033,1.0,1.0,1.0,0,192,1043,1.0,1.0,1.0,2.2320730686187744
+etl_loss_0.001,all banks: random loss p=0.001,10167,8,0.13661847152552375,9370,1.0,1.0,1.0,0,192,10167,1.0,1.0,1.0,18.537877082824707
+missed_batch,10 banks: one 6-hour load missed,2110,3,0.03981042654028436,60,1.0,0.9166666666666666,1.0,1,384,2110,1.0,1.0,1.0,2.4806721210479736
+mapping_error,bank 70: 1% counterparty account mis-mapped,4421,11,0.0,240,1.0,0.9958333333333333,1.0,1,384,8842,1.0,1.0,0.0,8.012237548828125

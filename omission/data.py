@@ -9,6 +9,7 @@ from it per purpose (MAC, masks), so the tag key never keys a mask stream.
 from __future__ import annotations
 
 import hashlib
+import os
 from functools import lru_cache
 
 import numpy as np
@@ -16,8 +17,12 @@ import pandas as pd
 
 from finverity.config import DATA_PROCESSED, DATA_RAW
 
-RAW = DATA_RAW / "ibm_aml" / "HI-Small_Trans.csv"
-CACHE = DATA_PROCESSED / "ibm_full.parquet"
+# The IBM AML variant: HI-Small (default, the main experiments) or, for the cross-dataset check of the revision,
+# LI-Small, HI-Medium or LI-Medium (OMISSION_DATASET=...). HI-Small keeps its original cache names.
+DATASET = os.environ.get("OMISSION_DATASET", "HI-Small")
+_SUFFIX = "" if DATASET == "HI-Small" else "_" + DATASET.replace("-", "")
+RAW = DATA_RAW / "ibm_aml" / f"{DATASET}_Trans.csv"
+CACHE = DATA_PROCESSED / f"ibm_full{_SUFFIX}.parquet"
 EPOCH_MIN = 60
 MASTER = b"finverity-omission-pairkeys-v1"
 CANON = ["Timestamp", "From Bank", "Account", "To Bank", "Account.1", "Amount Paid", "Payment Currency",
@@ -47,6 +52,9 @@ def transfers() -> pd.DataFrame:
     tags: they take GBs in memory."""
     if CACHE.exists():
         return pd.read_parquet(CACHE, columns=COLUMNS)
+    if DATASET != "HI-Small":
+        _build_cache_chunked()
+        return pd.read_parquet(CACHE, columns=COLUMNS)
     df = pd.read_csv(RAW, dtype={"Account": str, "Account.1": str})
     rates = usd_rates(df)
     df["usd"] = df["Amount Paid"] * df["Payment Currency"].map(rates)
@@ -69,9 +77,73 @@ def transfers() -> pd.DataFrame:
     return out[COLUMNS]
 
 
+def _build_cache_chunked(chunk: int = 2_000_000):
+    """The cache of transfers() for the larger variants, built in chunks so that the canonical strings never sit in
+    memory as Python objects. Same fields and order as for HI-Small: canon = 'f1|...|f10|dup', where dup ranks rows
+    whose ten canonical fields are equal (in file order, via a 64-bit hash of the fields)."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    dt = {"Account": str, "Account.1": str}
+    xs, t0 = [], None
+    for c in pd.read_csv(RAW, dtype=dt, chunksize=chunk):        # pass 1: start time and USD rates
+        ts = pd.to_datetime(c["Timestamp"], format="%Y/%m/%d %H:%M")
+        t0 = ts.min() if t0 is None else min(t0, ts.min())
+        xs.append(c[c["Payment Currency"] != c["Receiving Currency"]][["Amount Paid", "Payment Currency",
+                                                                       "Amount Received", "Receiving Currency"]])
+    rates = usd_rates(pd.concat(xs))
+    hashes, parts = [], []
+    for c in pd.read_csv(RAW, dtype=dt, chunksize=chunk):        # pass 2: field hashes for the duplicate rank
+        base = c[CANON[0]].astype(str)
+        for col in CANON[1:]:
+            base = base + "|" + c[col].astype(str)
+        hashes.append(pd.util.hash_pandas_object(base, index=False).to_numpy())
+    dup = pd.Series(np.concatenate(hashes)).groupby(np.concatenate(hashes), sort=False).cumcount().to_numpy()
+    del hashes
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    writer, off = None, 0
+    for c in pd.read_csv(RAW, dtype=dt, chunksize=chunk):        # pass 3: write
+        ts = pd.to_datetime(c["Timestamp"], format="%Y/%m/%d %H:%M")
+        base = c[CANON[0]].astype(str)
+        for col in CANON[1:]:
+            base = base + "|" + c[col].astype(str)
+        d = dup[off:off + len(c)]
+        off += len(c)
+        minute = ((ts - t0).dt.total_seconds() // 60).astype(np.int32)
+        out = pd.DataFrame({
+            "minute": minute.to_numpy(), "epoch": (minute // EPOCH_MIN).astype(np.int32).to_numpy(),
+            "payer": c["From Bank"].astype(np.int64).to_numpy(), "payee": c["To Bank"].astype(np.int64).to_numpy(),
+            "amount": c["Amount Paid"].astype(float).to_numpy(),
+            "usd": (c["Amount Paid"] * c["Payment Currency"].map(rates)).to_numpy(),
+            "laundering": c["Is Laundering"].astype(bool).to_numpy(),
+            "format": c["Payment Format"].to_numpy(),
+            "canon": (base + "|" + pd.Series(d, index=base.index).astype(str)).to_numpy()})
+        tbl = pa.Table.from_pandas(out, preserve_index=False)
+        writer = writer or pq.ParquetWriter(CACHE, tbl.schema)
+        writer.write_table(tbl)
+    writer.close()
+
+
 def canon(rows: np.ndarray) -> list[str]:
     """Canonical strings of the given transfers (row indices of transfers())."""
     transfers()
+    if DATASET != "HI-Small":
+        import pyarrow.parquet as pq
+        # one row group at a time: the whole column of HI-Medium exceeds Arrow's 2 GB string offsets
+        rows = np.asarray(rows, dtype=np.int64)
+        order = np.argsort(rows, kind="stable")
+        srt = rows[order]
+        pf = pq.ParquetFile(CACHE)
+        got, start = [], 0
+        for i in range(pf.num_row_groups):
+            size = pf.metadata.row_group(i).num_rows
+            lo, hi = np.searchsorted(srt, [start, start + size])
+            if hi > lo:
+                col = pf.read_row_group(i, columns=["canon"]).column(0)
+                got.extend(col.take(srt[lo:hi] - start).to_pylist())
+            start += size
+        out = np.empty(len(rows), dtype=object)
+        out[order] = got
+        return out.tolist()
     return pd.read_parquet(CACHE, columns=["canon"])["canon"].to_numpy()[rows].tolist()
 
 
@@ -123,7 +195,7 @@ def covered_keys(n_members: int | None) -> tuple[pd.DataFrame, np.ndarray]:
     mem = members(n_members)
     cov = covered(t, mem)
     sel = t[cov].reset_index(drop=True)
-    path = DATA_PROCESSED / f"ibm_keys_v2_N{n_members or 'all'}.npy"
+    path = DATA_PROCESSED / f"ibm_keys_v2{_SUFFIX}_N{n_members or 'all'}.npy"
     if path.exists():
         keys = np.load(path)
         if len(keys) == len(sel):

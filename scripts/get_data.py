@@ -30,7 +30,11 @@ MOMTSIM = [  # Mendeley Data, doi:10.17632/zhj366m53p.2 (CC BY 4.0)
 KAGGLE = {
     "saml_d": ("berkanoztas/synthetic-transaction-monitoring-dataset-aml", ["SAML-D.csv"]),
     "ibm_aml": ("ealtman2019/ibm-transactions-for-anti-money-laundering-aml", ["HI-Small_Trans.csv", "HI-Small_accounts.csv"]),
+    # the two further IBM AML datasets of the cross-dataset experiment (OMISSION_DATASET=LI-Small or HI-Medium)
+    "ibm_aml_extra": ("ealtman2019/ibm-transactions-for-anti-money-laundering-aml",
+                      ["LI-Small_Trans.csv", "HI-Medium_Trans.csv"]),
 }
+FOLDER = {"ibm_aml_extra": "ibm_aml"}     # same archive and folder as ibm_aml
 
 
 def _download(url: str, dest: Path) -> None:
@@ -64,7 +68,7 @@ def momtsim() -> None:
 
 def kaggle(key: str) -> None:
     slug, members = KAGGLE[key]
-    folder = RAW / key
+    folder = RAW / FOLDER.get(key, key)
     archive = folder / "archive.zip"
     if not archive.exists():
         print("downloading", slug)

@@ -1,0 +1,5 @@
+backend,mode,m,banks,epoch,rows,residual,found,spurious,complete,dropout,seed_matches,books_done,sketches_done,reveals,read_decode_s
+besu,publish,192,100,35,7876,7,7,0,True,False,True,567,588,100,1.1130826473236084
+besu,publish,192,100,44,7966,7,7,0,True,False,True,570,590,100,1.0578842163085938
+besu,publish,192,100,45,7742,7,7,0,True,False,True,573,593,100,1.0636992454528809
+besu,publish,192,100,144,7082,65,65,0,True,True,True,576,596,99,2.0594754219055176

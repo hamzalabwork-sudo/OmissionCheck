@@ -6,8 +6,8 @@ authors:
     given-names: Hamza
 repository-code: "https://github.com/hamzalabwork-sudo/OmissionCheck"
 license: MIT
-version: 1.1.0
-date-released: 2026-11-08
+version: 1.2.0
+date-released: 2026-12-18
 keywords:
   - blockchain
   - audit evidence

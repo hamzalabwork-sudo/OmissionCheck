@@ -9,6 +9,7 @@ X5 benign      false discrepancies from fees, FX, booking lag and returns; closi
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import time
 
@@ -20,7 +21,7 @@ from finverity.config import RESULTS
 from . import data, protocol as P
 from .iblt import Sketch, threshold
 
-OUT = RESULTS / "paper2"
+OUT = RESULTS / "paper2" if data.DATASET == "HI-Small" else RESULTS / "paper2" / "datasets" / data.DATASET
 N_DEFAULT = 1000
 M_DEFAULT = 192
 KAPPA = 16
@@ -182,7 +183,7 @@ def _benign_books(books: P.Books, sel: pd.DataFrame, fx: np.ndarray, rng, canoni
     n = len(sel)
     minute = sel["minute"].to_numpy()
     wire = (sel["format"] == "Wire").to_numpy()
-    booked = minute + rng.exponential(lag, n)
+    booked = minute + (lag(rng, sel) if callable(lag) else rng.exponential(lag, n))
     payer_rows, payee_rows = np.arange(n), n + np.arange(n)
     b = books.take(np.arange(len(books)))
     b.keys = b.keys.copy()
@@ -211,14 +212,19 @@ def x5_benign(n_members: int = N_DEFAULT, m: int = M_DEFAULT):
     sel, keys = data.covered_keys(n_members)
     t = data.transfers()
     cov = data.covered(t, data.members(n_members))
-    cur = pd.read_csv(data.RAW, usecols=["Payment Currency", "Receiving Currency"])
-    fx = (cur["Payment Currency"] != cur["Receiving Currency"]).to_numpy()[cov]
+    if data.DATASET == "HI-Small":
+        cur = pd.read_csv(data.RAW, usecols=["Payment Currency", "Receiving Currency"])
+        fx = (cur["Payment Currency"] != cur["Receiving Currency"]).to_numpy()[cov]
+    else:                                # only canonical configurations run, which do not use FX
+        fx = np.zeros(int(cov.sum()), bool)
     banks = np.array(sorted(data.members(n_members)), dtype=np.int64)
     books = P.honest_books(sel, keys)
     L = sel["laundering"].to_numpy()
     insider = int(pd.Series(books.bank[L[books.tx]]).value_counts().index[0])
     rows = []
     configs = [("naive", lag, 0) for lag in LAG_MIN] + [("canonical", lag, c) for lag in LAG_MIN for c in CLOSE_MIN]
+    if data.DATASET != "HI-Small":      # cross-dataset check: the operating points of the main text only
+        configs = [("canonical", 5.0, c) for c in (0, 15, 30, 60)]
     for canon_, lag, close in configs:
         rng = np.random.default_rng(31)
         b, bad = _benign_books(books, sel, fx, rng, canon_ == "canonical", lag, close)
@@ -316,7 +322,8 @@ def x4_exact(n_members: int = N_DEFAULT, sizes=(1, 2, 3, 5, 10, 15, 20, 30), lim
     cidx = np.r_[V + np.arange(E), ia, V + np.arange(E), ib]
     val = np.r_[np.ones(E), -np.ones(E), np.ones(E), -np.ones(E)]
     link = coo_matrix((val, (r, cidx)), shape=(2 * E, V + E))
-    greedy = pd.read_csv(OUT / "x4_collusion.csv").set_index("c")["legs"]
+    gpath = OUT / "x4_collusion.csv"
+    greedy = pd.read_csv(gpath).set_index("c")["legs"] if gpath.exists() else pd.Series(dtype=float)
     rows = []
     for c in sizes:
         t0 = time.time()
@@ -325,7 +332,7 @@ def x4_exact(n_members: int = N_DEFAULT, sizes=(1, 2, 3, 5, 10, 15, 20, 30), lim
                    integrality=np.r_[np.ones(V), np.zeros(E)], options=dict(time_limit=limit_s, mip_rel_gap=1e-6))
         best = -res.fun if res.x is not None else np.nan
         bound = -res.mip_dual_bound if getattr(res, "mip_dual_bound", None) is not None else np.nan
-        rows.append(dict(c=c, greedy=int(greedy.get(c, np.nan)), optimum=best, bound=bound, optimal=res.status == 0,
+        rows.append(dict(c=c, greedy=greedy.get(c, np.nan), optimum=best, bound=bound, optimal=res.status == 0,
                          share_covered=best / len(L), bound_share=bound / len(L), seconds=time.time() - t0,
                          banks_with_legs=V, pairs=E))
         print(rows[-1], flush=True)
@@ -356,10 +363,227 @@ def x12_scale(sizes=(16, 100, 500, 1000), lag: float = 5.0, close: float = 15.0,
     pd.DataFrame(rows).to_csv(OUT / "x12_scale.csv", index=False)
 
 
+# ------------------------------------------------------------------------------- X5b heavy-tailed booking lag
+HISMALL_START_WEEKDAY = 3   # 2022-09-01 00:00, the first minute of HI-Small, is a Thursday (Monday = 0)
+CLOSE_TAIL = (15, 60, 240, 1440, 4320)
+
+
+def _next_open(t: np.ndarray, open_h: int, close_h: int, weekday0: int = HISMALL_START_WEEKDAY) -> np.ndarray:
+    """Earliest local minute >= t inside business hours (Monday-Friday, open_h:00 to close_h:00)."""
+    cur = t.astype(np.int64).copy()
+    out = cur.copy()
+    pending = np.ones(len(cur), bool)
+    for _ in range(8):                       # at most one night plus a weekend
+        day = np.floor_divide(cur, 1440)
+        mod = cur - day * 1440
+        work = (weekday0 + day) % 7 < 5
+        inside = pending & work & (mod >= open_h * 60) & (mod < close_h * 60)
+        out[inside] = cur[inside]
+        pending &= ~inside
+        before = pending & work & (mod < open_h * 60)
+        out[before] = (day * 1440 + open_h * 60)[before]
+        pending &= ~before
+        if not pending.any():
+            break
+        cur = np.where(pending, (day + 1) * 1440, cur)
+    return out
+
+
+def lag_models() -> dict:
+    """Payee booking lag in minutes. Every model has a mean of 5 minutes for straight-through bookings; they differ
+    in the tail. exponential: the model of the main experiment. lognormal: sigma 1.5 (median 1.6 min). lomax: Pareto
+    type II with shape 1.5 (infinite variance). operations: 95% straight-through (lognormal, sigma 1); 5% need manual
+    repair, which waits for the payee bank's business hours (Monday-Friday 08:00-18:00 in its own time zone, an
+    offset of -8 to +9 hours fixed per bank) and then takes an exponential time with mean 60 minutes, so that
+    late bookings are correlated through time zones, nights and the weekend."""
+    def exponential(rng, sel):
+        return rng.exponential(5.0, len(sel))
+
+    def lognormal(rng, sel, s=1.5):
+        return rng.lognormal(np.log(5.0) - s * s / 2, s, len(sel))
+
+    def lomax(rng, sel, a=1.5):
+        return 5.0 * (a - 1) * rng.pareto(a, len(sel))        # numpy's pareto is Lomax with unit scale
+
+    def operations(rng, sel, stp=0.95, repair=60.0):
+        n = len(sel)
+        lag = rng.lognormal(np.log(5.0) - 0.5, 1.0, n)
+        manual = rng.random(n) >= stp
+        banks, inv = np.unique(sel["payee"].to_numpy(), return_inverse=True)
+        tz = np.random.default_rng(97).integers(-8, 10, len(banks))[inv] * 60
+        t = sel["minute"].to_numpy()[manual] + tz[manual]        # payee-local minutes
+        lag[manual] = (_next_open(t, 8, 18) - t) + rng.exponential(repair, int(manual.sum()))
+        return lag
+    return {"exponential": exponential, "lognormal": lognormal, "lomax": lomax, "operations": operations}
+
+
+def x5b_lagtail(n_members: int = N_DEFAULT, m: int = M_DEFAULT, models=None, max_doublings: int = 5):
+    """Sensitivity of false discrepancies, decoding and alert precision to the tail of the booking lag. Canonical
+    fields; an epoch is closed `close` minutes after its end; an insider at the bank with the most laundering legs
+    deletes them all. An epoch that does not decode is re-published with twice the cells and a fresh seed, as the
+    protocol prescribes, up to max_doublings times."""
+    sel, keys = data.covered_keys(n_members)
+    banks = np.array(sorted(data.members(n_members)), dtype=np.int64)
+    books = P.honest_books(sel, keys)
+    L = sel["laundering"].to_numpy()
+    insider = int(pd.Series(books.bank[L[books.tx]]).value_counts().index[0])
+    lm = lag_models()
+    rows = []
+    for name in (models or lm):
+        fn = lm[name]
+        lag = fn(np.random.default_rng(31), sel)
+        stats = dict(lag_median=float(np.median(lag)), lag_mean=float(lag.mean()), lag_p99=float(np.quantile(lag, .99)),
+                     lag_p999=float(np.quantile(lag, .999)), lag_over_60=float((lag > 60).mean()),
+                     lag_over_1440=float((lag > 1440).mean()))
+        for close in CLOSE_TAIL:
+            t0 = time.time()
+            rng = np.random.default_rng(31)
+            b, bad = _benign_books(books, sel, np.zeros(len(sel), bool), rng, True, fn, close)
+            a = P.targeted_laundering(b, L, insider)
+            mal = np.array(sorted(a.attacked_tx), dtype=np.int64)
+            mk = {tuple(x.tolist()) for x in keys[mal]}
+            per = []
+            for e, be in _epochs(a.books):
+                mm, att = m, 0
+                while True:
+                    r, agg, _ = P.run_epoch(be, banks, mm, e, None, attempt=att)
+                    if r.complete or att >= max_doublings:
+                        break
+                    mm, att = 2 * mm, att + 1
+                _, k, _ = agg.decode()
+                dec = {tuple(x.tolist()) for x in k}
+                per.append(dict(epoch=e, residual=r.residual, complete=r.complete, attempts=att, m=mm,
+                                decoded=len(dec), malicious=len(dec & mk), first_complete=att == 0 and r.complete))
+            R = pd.DataFrame(per)
+            row = dict(model=name, close_min=close, covered=len(sel), false_rate=float(bad.mean()),
+                       epochs=len(R), residual_mean=R.residual.mean(), residual_p99=R.residual.quantile(.99),
+                       residual_max=int(R.residual.max()), complete_first=float(R.first_complete.mean()),
+                       complete_final=float(R.complete.mean()), republished=float((R.attempts > 0).mean()),
+                       m_max=int(R.m.max()), decoded=int(R.decoded.sum()), malicious_total=len(mal),
+                       malicious_decoded=int(R.malicious.sum()),
+                       alert_precision=R.malicious.sum() / max(1, R.decoded.sum()),
+                       malicious_recall=R.malicious.sum() / max(1, len(mal)), wall_s=time.time() - t0, **stats)
+            rows.append(row)
+            print({k: (round(v, 5) if isinstance(v, float) else v) for k, v in row.items()}, flush=True)
+            tag = "_".join(models) if models else "all"
+            pd.DataFrame(rows).to_csv(OUT / f"x5b_lagtail_{tag}.csv", index=False)
+
+
+# ------------------------------------------------------------------- X13 completeness of the monitoring feed
+def _record_keys(idx: np.ndarray, label: str) -> np.ndarray:
+    """Keys of single-bank records (stand-ins for a MAC under the bank's own key; only residual records are keyed,
+    because every other record cancels exactly between the two sketches)."""
+    out = np.empty((len(idx), 4), np.uint64)
+    for j, i in enumerate(idx.tolist()):
+        out[j] = np.frombuffer(hashlib.blake2b(f"{data.DATASET}|{label}|{i}".encode(), digest_size=32).digest(),
+                               np.uint64)
+    return out
+
+
+def x13_feed(m: int = M_DEFAULT, max_doublings: int = 8, seed: int = 13):
+    """Experiment VIII: the books of record against the bank's own transaction-monitoring (TXM) feed. Each record is
+    one side of a transfer at one bank, on-us transfers included (two records at the same bank). The core system
+    commits its epoch book, the feed commits what it ingested, and the difference sketch Sk(core) - Sk(feed) per bank
+    and hourly epoch decodes the records the feed lacks (+1) or holds in altered form (-1). By linearity the
+    difference equals the sketch of the residual records alone, so only bank-epochs with a residual are sketched;
+    all others are exactly zero. Baseline: per bank-epoch control totals (record count and amount)."""
+    t = data.transfers()
+    n = len(t)
+    bank = np.r_[t.payer.to_numpy(), t.payee.to_numpy()]
+    tx = np.r_[np.arange(n), np.arange(n)]
+    epoch = np.r_[t.epoch.to_numpy(), t.epoch.to_numpy()]
+    fmt = np.r_[t["format"].to_numpy(), t["format"].to_numpy()]
+    L = np.r_[t.laundering.to_numpy(), t.laundering.to_numpy()]
+    onus = np.r_[(t.payer == t.payee).to_numpy(), (t.payer == t.payee).to_numpy()]
+    rec = np.arange(2 * n)
+    rng = np.random.default_rng(seed)
+    lb = pd.Series(bank[L]).value_counts()
+    bstar = int(lb.index[0])                                       # the bank with the most laundering records
+    fstar = pd.Series(fmt[L & (bank == bstar)]).value_counts().index[0]
+    busiest = int(pd.Series(bank).value_counts().index[0])
+    top = pd.Series(bank).value_counts().index[:1000].to_numpy()
+    ou = pd.Series(bank[L & onus]).value_counts()                  # the bank with the most on-us laundering records
+    bonus = int(ou.index[0]) if len(ou) else int(pd.Series(bank[onus]).value_counts().index[0])
+
+    def scen():
+        yield "exclude_format", f"bank {bstar}: {fstar} excluded", (bank == bstar) & (fmt == fstar), None
+        yield "exclude_onus", f"bank {bonus}: on-us excluded", (bank == bonus) & onus, None
+        for p in (1e-4, 1e-3):
+            yield f"etl_loss_{p:g}", f"all banks: random loss p={p:g}", rng.random(2 * n) < p, None
+        miss = np.zeros(2 * n, bool)
+        for b in rng.choice(top, 10, replace=False):
+            ep_b = np.unique(epoch[bank == b])
+            e0 = int(rng.choice(ep_b))
+            miss |= (bank == b) & (epoch >= e0) & (epoch < e0 + 6)
+        yield "missed_batch", "10 banks: one 6-hour load missed", miss, None
+        alt = (bank == busiest) & (rng.random(2 * n) < 0.01)
+        yield "mapping_error", f"bank {busiest}: 1% counterparty account mis-mapped", None, alt
+
+    rows = []
+    for name, desc, missing, altered in scen():
+        t0 = time.time()
+        missing = np.zeros(2 * n, bool) if missing is None else missing
+        altered = np.zeros(2 * n, bool) if altered is None else altered
+        aff = missing | altered
+        df = pd.DataFrame({"bank": bank[aff], "epoch": epoch[aff], "rec": rec[aff], "alt": altered[aff]})
+        groups = df.groupby(["bank", "epoch"], sort=False)
+        flagged = first = final = found = res_total = att_max = m_max = 0
+        L_found = 0
+        for (b, e), g in groups:
+            r = g.rec.to_numpy()
+            alt = g.alt.to_numpy()
+            k_core = _record_keys(r, "core")
+            k_feed = _record_keys(r[alt], "feed")                  # altered records: the feed holds another key
+            keys_ = np.r_[k_core, k_feed]
+            signs = np.r_[np.ones(len(r), np.int64), -np.ones(alt.sum(), np.int64)]
+            truth = {tuple(k.tolist()): int(s) for k, s in zip(keys_, signs)}
+            res_total += len(truth)
+            mm, a = m, 0
+            while True:
+                sk = Sketch.empty(mm, P.epoch_seed(int(e) * 100003 + int(b) % 100003, a)).insert(keys_, signs)
+                ok, dk, ds = sk.decode()
+                if a == 0:
+                    flagged += not sk.is_zero()
+                    first += ok
+                if ok or a >= max_doublings:
+                    break
+                mm, a = 2 * mm, a + 1
+            final += ok
+            att_max, m_max = max(att_max, a), max(m_max, mm)
+            hits = [truth.get(tuple(k.tolist())) == int(s) for k, s in zip(dk, ds)]
+            found += sum(hits)
+            core_hit = {tuple(k.tolist()) for k, s in zip(dk, ds) if s == 1}
+            L_found += sum(1 for k, i in zip(k_core, r) if L[i] and tuple(k.tolist()) in core_hit)
+        G = max(1, groups.ngroups)
+        # control totals: count and amount per bank-epoch; a mis-mapped account keeps both
+        totals_flagged = df[~df.alt].groupby(["bank", "epoch"]).ngroups
+        rows.append(dict(scenario=name, description=desc, records=int(aff.sum()),
+                         laundering_records=int(L[aff].sum()), onus_share=float(onus[aff].mean()) if aff.any() else 0,
+                         bank_epochs=G, sketch_flagged=flagged / G, decoded_at_m=first / G, decoded_final=final / G,
+                         max_attempts=att_max, m_max=m_max, items=res_total, items_localised=found / res_total,
+                         laundering_localised=L_found / max(1, int(L[aff].sum())),
+                         totals_flagged=totals_flagged / G, wall_s=time.time() - t0))
+        print(rows[-1], flush=True)
+    pd.DataFrame(rows).to_csv(OUT / "x13_feed.csv", index=False)
+
+
+def zk_sizes():
+    """Binding-circuit constraints (gadget model) at the sketch sizes that re-publication reaches."""
+    from .zk import circuit as C
+    rows = []
+    for m in (192, 384, 768, 1536, 3072):
+        for n in (64, 256):
+            c = C.count(n, m, KAPPA)
+            rows.append(dict(m=m, n=n, kappa=KAPPA, constraints=sum(c.values()), masks=c["masks"]))
+    pd.DataFrame(rows).to_csv(RESULTS / "paper2" / "zk_sizes.csv", index=False)
+    print(pd.DataFrame(rows).to_string())
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("exp", nargs="+", choices=["x1", "x2", "x3", "x4", "x4exact", "x5", "x12"])
+    ap.add_argument("exp", nargs="+", choices=["x1", "x2", "x3", "x4", "x4exact", "x5", "x5b", "x12", "x13", "zk"])
     ap.add_argument("--members", type=int, default=N_DEFAULT)
+    ap.add_argument("--models", nargs="*", default=None, help="x5b: lag models (default: all)")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     _low_priority()
@@ -367,7 +591,8 @@ def main():
         t = time.time()
         {"x1": x1_coverage, "x2": lambda: x2_detection(a.members), "x3": lambda: x3_sizing(a.members),
          "x4": lambda: x4_collusion(a.members), "x4exact": lambda: x4_exact(a.members),
-         "x5": lambda: x5_benign(a.members), "x12": x12_scale}[e]()
+         "x5": lambda: x5_benign(a.members), "x5b": lambda: x5b_lagtail(a.members, models=a.models),
+         "x12": x12_scale, "x13": x13_feed, "zk": zk_sizes}[e]()
         print(f"{e} done in {time.time() - t:.0f}s", flush=True)
 
 
