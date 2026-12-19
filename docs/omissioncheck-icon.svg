@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">OmissionCheck</title>
+  <rect width="128" height="128" rx="28" fill="#133462"/>
+  <g fill="none" stroke-linecap="round" stroke-width="11">
+    <path d="M82 29a39 39 0 1 0 20 36" stroke="#fff"/>
+    <path d="m46 62 14 14 44-42" stroke="#58e3bc" stroke-linejoin="round"/>
+  </g>
+</svg>
