@@ -9,9 +9,17 @@
   <a href="docs/REPRODUCING.md"><img src="https://img.shields.io/badge/Python-Reproduce-7557c2?logo=python&amp;logoColor=white" alt="Reproduce the study"></a>
 </p>
 
-# Detecting Omissions in Interbank Payment Records
+# When the Ledger Is Silent: Blockchain Co-Commitment That Makes Omissions in Interbank Books Evident Without Disclosing the Books
 
-> [Hamza Ibrahim](https://github.com/hamzalabwork-sudo)
+> Zhe Zhang<sup>a</sup>, Jing Yan<sup>b</sup>, Sageer Shehu Dangado<sup>c</sup>, Anthony Uchenna Eneh<sup>d,1</sup>, [Hamza Ibrahim](https://github.com/hamzalabwork-sudo)<sup>d,1,∗</sup>
+>
+> <sup>a</sup> Liaoning Finance and Trade College, Huludao, 125105, Liaoning Province, China<br>
+> <sup>b</sup> Office of Research Affairs, Liaoning Finance and Trade College, Huludao, 125105, Liaoning Province, China<br>
+> <sup>c</sup> Department of Business Administration, Faculty of Economics, Administrative and Social Sciences, Doğuş University, Istanbul, Türkiye<br>
+> <sup>d</sup> Department of IT Convergence Engineering, Kumoh National Institute of Technology, Gumi 39177, South Korea<br>
+>
+> <sup>1</sup> Anthony Uchenna Eneh and Hamza Ibrahim contributed equally to this work.<br>
+> <sup>∗</sup> Corresponding author
 >
 > **OmissionCheck** lets banks compare payment records without sharing their books. Each bank commits to its records on a blockchain and publishes a masked summary. Matching payments cancel out, leaving discrepancies for review.
 >
@@ -95,6 +103,20 @@ For the laundering transfers that remained visible, Multi-GIN recall barely chan
 The code is available under the [MIT License](LICENSE). The [IBM AML dataset](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml) and [PureChain client](https://github.com/gieworld/purechain_testnet/releases/tag/v1.0.1) are distributed separately under their own terms.
 
 ## 📝 Citation
+
+### Research paper
+
+```bibtex
+@unpublished{zhangLedgerSilent,
+  title  = {When the Ledger Is Silent: Blockchain Co-Commitment That Makes
+            Omissions in Interbank Books Evident Without Disclosing the Books},
+  author = {Zhang, Zhe and Yan, Jing and Dangado, Sageer Shehu and
+            Eneh, Anthony Uchenna and Ibrahim, Hamza},
+  note   = {Manuscript}
+}
+```
+
+### Software
 
 To cite the software, use [CITATION.cff](CITATION.cff) or the BibTeX entry below.
 

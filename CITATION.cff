@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use this software or its results, please cite it as below."
+message: "Please cite the paper for the study and OmissionCheck for the software."
 title: "OmissionCheck: making omissions in interbank books evident on a blockchain without disclosing the books"
 authors:
   - family-names: Ibrahim
@@ -17,3 +17,23 @@ keywords:
   - invertible Bloom lookup table
   - secure aggregation
   - zero-knowledge proofs
+
+preferred-citation:
+  type: unpublished
+  title: "When the Ledger Is Silent: Blockchain Co-Commitment That Makes Omissions in Interbank Books Evident Without Disclosing the Books"
+  authors:
+    - family-names: Zhang
+      given-names: Zhe
+      affiliation: "Liaoning Finance and Trade College, Huludao, 125105, Liaoning Province, China"
+    - family-names: Yan
+      given-names: Jing
+      affiliation: "Office of Research Affairs, Liaoning Finance and Trade College, Huludao, 125105, Liaoning Province, China"
+    - family-names: Dangado
+      given-names: Sageer Shehu
+      affiliation: "Department of Business Administration, Faculty of Economics, Administrative and Social Sciences, Doğuş University, Istanbul, Türkiye"
+    - family-names: Eneh
+      given-names: Anthony Uchenna
+      affiliation: "Department of IT Convergence Engineering, Kumoh National Institute of Technology, Gumi 39177, South Korea"
+    - family-names: Ibrahim
+      given-names: Hamza
+      affiliation: "Department of IT Convergence Engineering, Kumoh National Institute of Technology, Gumi 39177, South Korea"
