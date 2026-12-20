@@ -6,7 +6,7 @@ Run the Bash commands below from the repository root. Use a fresh clone for expe
 
 ## Installation
 
-For a quick check, use Python 3.13 and pandas. [`omission.rev_tables`](../omission/rev_tables.py) reads the included CSV and JSON files and prints the booking-delay, cross-dataset, partitioning and Besu tables.
+For a quick check, use Python 3.13 and pandas. [`omission.rev_tables`](../omission/rev_tables.py) reads the included CSV and JSON files and prints the booking-delay, cross-dataset, monitoring-feed, partitioning and Besu tables.
 
 ```bash
 python3.13 -m venv .venv

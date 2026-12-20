@@ -88,6 +88,26 @@ def partition() -> str:
                      for r in d.itertuples())
 
 
+FEED_LABEL = {"exclude_format": "One payment type excluded at one bank (cheques)",
+              "exclude_onus": "On-us transfers excluded at one bank",
+              "etl_loss_0.0001": r"Random loss in loading, $p=10^{-4}$",
+              "etl_loss_0.001": r"Random loss in loading, $p=10^{-3}$",
+              "missed_batch": "One 6-hour load missed at 10 banks",
+              "mapping_error": r"Counterparty account mis-mapped, 1\% of one bank"}
+
+
+def feed() -> str:
+    """Rows of the monitoring-feed table (Experiment VIII) from x13_feed.csv. Flagged, localised and totals are whole
+    shares (no decimal); the share decoded at the first size keeps one decimal below 100%."""
+    d = pd.read_csv(RES / "x13_feed.csv")
+    w = lambda x: f"{100 * x:.0f}\\%"
+    q = lambda x: w(x) if x == 1 else p(x)
+    return "\n".join(
+        f"{FEED_LABEL.get(r.scenario, r.description)} & {n(r.records)} ({r.laundering_records}) & {p(r.onus_share)} & "
+        f"{n(r.bank_epochs)} & {w(r.sketch_flagged)} & {q(r.decoded_at_m)} / {w(r.decoded_final)} ({n(r.m_max)}) & "
+        f"{w(r.items_localised)} & {w(r.totals_flagged)} \\\\" for r in d.itertuples())
+
+
 def chain_b100() -> str:
     """Summary of the Besu runs with the 100 busiest banks (results/paper2/chain_B100), next to the 16-bank runs."""
     import glob
@@ -114,7 +134,7 @@ def chain_b100() -> str:
 
 
 if __name__ == "__main__":
-    for f in (lagtail, datasets, partition, chain_b100):
+    for f in (lagtail, datasets, feed, partition, chain_b100):
         try:
             print(f"% ---- {f.__name__}\n{f()}\n")
         except FileNotFoundError as e:
